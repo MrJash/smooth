@@ -379,6 +379,8 @@ pub struct State {
     pub dragging: Option<(Option<String>, usize)>,
     /// Validation error shown inside the New/Rename folder dialog.
     pub folder_err: Option<&'static str>,
+    /// The same pins as Windows keeps them: the id and the program.
+    pub shortcuts: Vec<(String, String)>,
     pub icons: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
     pub wanted: RefCell<HashSet<String>>,
 
@@ -468,6 +470,7 @@ impl State {
             start_layout: vec![],
             dragging: None,
             folder_err: None,
+            shortcuts: vec![],
             icons: Default::default(),
             wanted: Default::default(),
             track: None,
