@@ -223,11 +223,9 @@ impl Glass {
             }
             f.SetIsVisible(live)?;
         }
-        // Wallpaper and live HostBackdropBrush both sample in overlay/screen coordinates; keeping
-        // the sprite at full overlay size (clipped by `body`'s GeometricClip) avoids per-frame
-        // DWM backdrop target resizes that cause horizontal seam glitches when pills animate.
+        // The wallpaper is drawn as if the sprite were the whole screen.
         let expr = |e: &HSTRING| self.expr(e);
-        if matches!(s.backdrop, Backdrop::Wallpaper(_) | Backdrop::Live) {
+        if let Backdrop::Wallpaper(_) = s.backdrop {
             self.backdrop.StopAnimation(h!("Offset"))?;
             self.backdrop.StopAnimation(h!("Size"))?;
             self.backdrop.SetOffset(Vector3::default())?;
@@ -259,9 +257,6 @@ impl Glass {
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
         let s = Vector2 { X: w, Y: h };
         self.rim.SetSize(s)?;
-        if self.backdrop.Offset()? == Vector3::default() {
-            let _ = self.backdrop.SetSize(s);
-        }
         self.content.Parent()?.cast::<Visual>()?.SetSize(s)
     }
 

@@ -3,7 +3,7 @@ use crate::state::*;
 use crate::ui::g;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
-use smooth_core::{calc, quickadd, search};
+use smooth_core::{quickadd, search, smart};
 
 /// Pages of Windows settings people look for, with words they might type.
 const PAGES: &[(&str, &str, char)] = &[
@@ -109,9 +109,23 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         return vec![];
     }
     let mut v = vec![];
-    if let Some(x) = calc::eval(q) {
-        let s = calc::show(x);
-        v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.replace(' ', "")), 1000));
+    let now_local = if st.now > 0 { st.now } else { smooth_platform::util::local_now() };
+    let now_utc = smooth_platform::util::now();
+    let tz_off_min = (smooth_platform::util::local_now() - now_utc) / 60;
+    if let Some(ans) = smart::eval(q, st.today(), now_local, now_utc, tz_off_min) {
+        let (icon, kind) = match ans.kind {
+            smart::Kind::Math => (IconRef::Glyph(g::CALC), tr("Result")),
+            smart::Kind::Unit => (IconRef::Glyph(g::CALC), tr("Conversion")),
+            smart::Kind::Date => (IconRef::Glyph(g::CALENDAR), tr("Date")),
+            smart::Kind::TimeZone => (IconRef::Glyph(g::GLOBE), tr("Time zone")),
+            smart::Kind::Timestamp => (IconRef::Glyph(g::CLOCK), tr("Timestamp")),
+            smart::Kind::Color(c) => (IconRef::Color(c), tr("Colour")),
+            smart::Kind::Css => (IconRef::Glyph(g::CODE), tr("CSS")),
+            smart::Kind::Text => (IconRef::Glyph(g::EDIT), tr("Text")),
+        };
+        let mut h = hit(&ans.value, &ans.detail, icon, kind, Act::Copy(ans.copy), 1000);
+        h.more = ans.more.into_iter().map(|(label, val)| (g::COPY, label, Act::Copy(val))).collect();
+        v.push(h);
     }
     let words: Vec<&str> = q.split_whitespace().collect();
     if words.len() > 1 && ["timer", "minutnik"].contains(&words[0].to_lowercase().as_str()) {

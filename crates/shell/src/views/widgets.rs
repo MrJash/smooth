@@ -407,11 +407,15 @@ fn screen(ui: &mut Ui, mut a: Rect) {
     let mut h = a.cut_top(34.0);
     a.cut_top(6.0);
     if st.screen_day < 0 {
-        ui.icon_button(h.cut_right(30.0).center(28.0, 28.0), g::RIGHT, tr("Next day"), Act::ScreenDay(st.screen_day + 1));
+        ui.icon_button(h.cut_right(30.0).center(28.0, 28.0), g::RIGHT, tr("Next week"), Act::ScreenDay((st.screen_day + 7).min(0)));
     } else {
         h.cut_right(30.0);
     }
-    ui.icon_button(h.cut_right(30.0).center(28.0, 28.0), g::LEFT, tr("Previous day"), Act::ScreenDay(st.screen_day - 1));
+    if st.screen_day > -59 {
+        ui.icon_button(h.cut_right(30.0).center(28.0, 28.0), g::LEFT, tr("Previous week"), Act::ScreenDay((st.screen_day - 7).max(-59)));
+    } else {
+        h.cut_right(30.0);
+    }
     let name = match st.screen_day {
         0 => tr("Today").to_string(),
         -1 => tr("Yesterday").to_string(),
@@ -419,11 +423,21 @@ fn screen(ui: &mut Ui, mut a: Rect) {
     };
     ui.text(tr("Screen time"), h, 15.0, 600, c.text);
     let mut t = a.cut_top(60.0);
+    let first = day.week_start(st.cfg.general.week_starts_monday);
+    let ended_current = first.add(6) < today;
+    let avg_start = if ended_current { first } else { first.add(-7) };
+    let recorded: Vec<i64> = (0..7).map(|i| st.screen.total(avg_start.add(i))).filter(|s| *s > 0).collect();
+    if recorded.len() >= 2 {
+        let avg = recorded.iter().sum::<i64>() / recorded.len() as i64;
+        let label = if ended_current { tr("Week avg") } else { tr("Last week avg") };
+        let val = format!("{}/{}", span(avg), tr("day"));
+        ui.right(&val, rect(t.x, t.y + 8.0, t.w, 24.0), 15.0, 600, c.text);
+        ui.right(label, rect(t.x, t.y + 34.0, t.w, 18.0), 12.0, 400, c.dim);
+    }
     ui.text(&span(st.screen.total(day)), rect(t.x, t.y, t.w, 34.0), 28.0, 600, c.text);
     ui.text(&name, rect(t.x, t.y + 35.0, t.w, 18.0), 12.5, 400, c.dim);
     t = a.cut_top(118.0);
     a.cut_top(8.0);
-    let first = day.week_start(st.cfg.general.week_starts_monday);
     let week: Vec<_> = (0..7).map(|i| first.add(i)).collect();
     let max = week.iter().map(|d| st.screen.total(*d)).max().unwrap_or(0).max(3600) as f32;
     for (d, r) in week.into_iter().zip(t.columns(7, 8.0)) {

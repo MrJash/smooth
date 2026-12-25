@@ -247,6 +247,7 @@ pub enum Act {
 #[derive(Clone, Debug, PartialEq)]
 pub enum IconRef {
     Glyph(char),
+    Color(smooth_core::color::Color),
     App(String),
     File(String),
 }
