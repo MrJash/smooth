@@ -80,7 +80,9 @@ pub enum Menu {
     File(String),
     Bar,
     Status,
+    Start,
     Power,
+    DiskUsage,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
@@ -230,6 +232,8 @@ pub enum Act {
     Wallpaper(String),
     ScreenDay(i64),
     Url(String),
+    RunArgs(String, String),
+    RunAdmin(String),
     Reveal(String),
     Copy(String),
     Town(Town),

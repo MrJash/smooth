@@ -379,15 +379,19 @@ impl App {
                 self.dirty |= topic::SOUND;
             }
             Act::Mode(m) => {
+                if let Some(id) = crate::views::quick::mode_plan(&self.st.plans, m) {
+                    power::set_plan(id);
+                }
                 power::set_mode(m);
+                self.st.plans = power::plans();
                 self.st.mode = power::mode();
-                self.dirty |= topic::POWER;
+                self.dirty |= topic::POWER | topic::VIEW;
             }
             Act::Plan(id) => {
                 power::set_plan(id);
                 self.st.plans = power::plans();
                 self.st.mode = power::mode();
-                self.dirty |= topic::POWER;
+                self.dirty |= topic::POWER | topic::VIEW;
             }
 
             Act::Tray(i) => {
@@ -419,7 +423,25 @@ impl App {
                         // Our own panel should not be in the picture.
                         std::thread::sleep(Duration::from_millis(350));
                     }
-                    util::open(&u);
+                    if !util::open(&u) && u == "wt.exe" {
+                        util::open("powershell.exe");
+                    }
+                });
+            }
+            Act::RunArgs(target, args) => {
+                self.expect();
+                self.close(false);
+                util::thread("open", move || {
+                    util::run(&target, &args, false);
+                });
+            }
+            Act::RunAdmin(u) => {
+                self.expect();
+                self.close(false);
+                util::thread("open", move || {
+                    if !util::run(&u, "", true) && u == "wt.exe" {
+                        util::run("powershell.exe", "", true);
+                    }
                 });
             }
             Act::Reveal(p) => {

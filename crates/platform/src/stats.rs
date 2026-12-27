@@ -19,6 +19,11 @@ pub struct Disk {
     pub total: u64,
     /// How much of the time the drive it is on was at work, 0–1.
     pub busy: f32,
+    /// Read and write throughput in bytes per second.
+    pub read: f64,
+    pub write: f64,
+    /// Drive temperature in degrees Celsius, if the drive reports it.
+    pub temp: Option<i16>,
 }
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Stats {
@@ -38,12 +43,21 @@ pub struct Process {
     pub memory: u64,
 }
 
+#[derive(Clone, Copy)]
+struct DriveSample {
+    idle: i64,
+    time: i64,
+    read: i64,
+    write: i64,
+    at: Instant,
+}
+
 #[derive(Default)]
 pub struct Sampler {
     cpu: (u64, u64),
     net: Option<(u64, u64, Instant)>,
-    /// Idle time and clock of each drive, by its number.
-    drives: std::collections::HashMap<u32, (i64, i64)>,
+    /// Idle time, clock, read/write bytes, and timestamp of each drive, by its number.
+    drives: std::collections::HashMap<u32, DriveSample>,
     per_process: std::collections::HashMap<u32, u64>,
     process_total: u64,
 }
@@ -83,14 +97,22 @@ impl Sampler {
         Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks, down, up }
     }
 
-    /// Partitions of one drive share its activity, as in Task Manager.
+    /// Partitions of one drive share its activity, throughput, and temperature, as in Task Manager.
     fn activity(&mut self, disks: &mut [Disk]) {
         let mut seen = std::collections::HashMap::new();
+        let mut temps = std::collections::HashMap::new();
+        let at = Instant::now();
         for d in disks {
             let Some(n) = drive(d.letter) else { continue };
-            let Some(now) = seen.get(&n).copied().or_else(|| drive_times(n)) else { continue };
+            let Some(now) = seen.get(&n).copied().or_else(|| drive_perf(n).map(|(idle, time, read, write)| DriveSample { idle, time, read, write, at })) else { continue };
             seen.insert(n, now);
-            d.busy = self.drives.get(&n).map_or(0.0, |was| busy(*was, now));
+            if let Some(was) = self.drives.get(&n) {
+                d.busy = busy((was.idle, was.time), (now.idle, now.time));
+                let s = (now.at - was.at).as_secs_f64().max(0.001);
+                d.read = if now.read >= was.read { (now.read - was.read) as f64 / s } else { 0.0 };
+                d.write = if now.write >= was.write { (now.write - was.write) as f64 / s } else { 0.0 };
+            }
+            d.temp = *temps.entry(n).or_insert_with(|| drive_temp(n));
         }
         self.drives = seen;
     }
@@ -181,8 +203,35 @@ fn ask<T: Default>(path: &str, code: u32) -> Option<T> {
 fn drive(letter: char) -> Option<u32> {
     ask::<STORAGE_DEVICE_NUMBER>(&format!(r"\\.\{letter}:"), IOCTL_STORAGE_GET_DEVICE_NUMBER).map(|d| d.DeviceNumber)
 }
-fn drive_times(n: u32) -> Option<(i64, i64)> {
-    ask::<DISK_PERFORMANCE>(&format!(r"\\.\PhysicalDrive{n}"), IOCTL_DISK_PERFORMANCE).map(|p| (p.IdleTime, p.QueryTime))
+fn drive_perf(n: u32) -> Option<(i64, i64, i64, i64)> {
+    ask::<DISK_PERFORMANCE>(&format!(r"\\.\PhysicalDrive{n}"), IOCTL_DISK_PERFORMANCE).map(|p| (p.IdleTime, p.QueryTime, p.BytesRead, p.BytesWritten))
+}
+/// Drive temperature in degrees Celsius via `StorageDeviceTemperatureProperty` (works without admin on most NVMe/SATA drives).
+fn drive_temp(n: u32) -> Option<i16> {
+    unsafe {
+        let path = format!(r"\\.\PhysicalDrive{n}");
+        let h = CreateFileW(&HSTRING::from(path), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, Default::default(), None).ok()?;
+        let query = STORAGE_PROPERTY_QUERY { PropertyId: StorageDeviceTemperatureProperty, QueryType: PropertyStandardQuery, AdditionalParameters: [0] };
+        let mut out = STORAGE_TEMPERATURE_DATA_DESCRIPTOR::default();
+        let mut got = 0u32;
+        let done = DeviceIoControl(
+            h,
+            IOCTL_STORAGE_QUERY_PROPERTY,
+            Some(&query as *const _ as _),
+            size_of::<STORAGE_PROPERTY_QUERY>() as u32,
+            Some(&mut out as *mut _ as _),
+            size_of::<STORAGE_TEMPERATURE_DATA_DESCRIPTOR>() as u32,
+            Some(&mut got),
+            None,
+        );
+        let _ = CloseHandle(h);
+        done.ok()?;
+        if out.InfoCount == 0 {
+            return None;
+        }
+        let t = out.TemperatureInfo[0].Temperature;
+        (-20..=120).contains(&t).then_some(t)
+    }
 }
 
 /// The letters of the disks that are built in, or behave like it.
@@ -201,7 +250,7 @@ pub fn disks() -> Vec<Disk> {
             GetDiskFreeSpaceExW(&root, Some(&mut free), Some(&mut total), None).ok()?;
             let mut b = [0u16; 64];
             let _ = GetVolumeInformationW(&root, Some(&mut b), None, None, None, None);
-            (total > 0).then(|| Disk { letter, label: crate::util::text(&b), free, total, busy: 0.0 })
+            (total > 0).then(|| Disk { letter, label: crate::util::text(&b), free, total, busy: 0.0, read: 0.0, write: 0.0, temp: None })
         })
         .collect()
 }

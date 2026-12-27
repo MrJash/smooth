@@ -72,7 +72,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
     if let Some(whole) = whole(st, i) {
         let a = ui.p.area();
         let s = ui.spot(a, &whole.0, a.h / 2.0, whole.1);
-        s.alt = Act::Open(What::Menu(Menu::Bar));
+        s.alt = Act::Open(What::Menu(if i == Island::DiskUsage { Menu::DiskUsage } else { Menu::Bar }));
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         // Without words on it, it says them when pointed at.
@@ -82,6 +82,10 @@ pub fn draw(ui: &mut Ui, i: Island) {
 }
 
 /// What an island says, in words.
+fn active_disk(st: &State) -> Option<&smooth_platform::stats::Disk> {
+    st.stats.disks.iter().max_by(|a, b| a.busy.total_cmp(&b.busy).then_with(|| (a.read + a.write).total_cmp(&(b.read + b.write))))
+}
+
 fn detail(st: &State, i: Island) -> String {
     let s = &st.stats;
     match i {
@@ -91,6 +95,7 @@ fn detail(st: &State, i: Island) -> String {
             DiskShows::Free => format!("{}: {} {}", d.letter, bytes(d.free), tr("free")),
             DiskShows::Activity => format!("{}: {} {}", d.letter, percent(d.busy), tr("active")),
         }),
+        Island::DiskUsage => active_disk(st).map_or(String::new(), |d| format!("{}: {} ({} {}, {} {})", d.letter, percent(d.busy), tr("Read"), speed(d.read), tr("Write"), speed(d.write))),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
         Island::Ai => {
             let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
@@ -130,6 +135,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Memory => w("Memory"),
         Island::Cpu => w("Processor"),
         Island::Disk => w("Disks"),
+        Island::DiskUsage => w("Disk usage"),
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
@@ -362,6 +368,28 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
             }
         }
+        Island::DiskUsage => {
+            let d = active_disk(st).cloned().unwrap_or_default();
+            let v = d.busy;
+            let letter = if d.letter == '\0' { String::from("?") } else { d.letter.to_string() };
+            f.add(24.0, |ui, r| {
+                ui.p.ring(r.cx(), r.cy(), 10.5, 2.8, v, load_color(&c, v), load_track(&c, v));
+                ui.center(&letter, r, 10.0, 700, c.text);
+            });
+            f.gap(7.0);
+            f.sized(&percent(v), "88%", 13.0, 600, c.text);
+            if !st.cfg.bar.disk_usage_compact {
+                f.gap(10.0);
+                for (n, (tag, val)) in [("R", d.read), ("W", d.write)].into_iter().enumerate() {
+                    if n > 0 {
+                        f.gap(6.0);
+                    }
+                    f.text(tag, 12.5, 600, c.accent);
+                    f.gap(3.0);
+                    f.sized(&speed(val), "88.8 MB/s", 12.5, 400, c.text);
+                }
+            }
+        }
         Island::Network => {
             for (glyph, v) in [('↓', st.stats.down), ('↑', st.stats.up)] {
                 f.text(&glyph.to_string(), 13.0, 600, c.accent);
@@ -475,7 +503,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         let a = r.center(36.0, 32.0);
         ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true });
         let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
-        s.alt = Act::Open(What::Menu(Menu::Power));
+        s.alt = Act::Open(What::Menu(Menu::Start));
         s.pic = Some(START.into());
     });
     let tasks = st.tasks_on(ctx.monitor);

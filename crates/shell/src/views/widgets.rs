@@ -30,6 +30,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
+            Island::DiskUsage => (340.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 76.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
@@ -129,6 +130,36 @@ pub fn draw(ui: &mut Ui, w: &What) {
             }
             a.cut_top(6.0);
             ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
+        }
+        Island::DiskUsage => {
+            title(ui, &mut a, tr("Disk usage"), "");
+            a.cut_top(4.0);
+            for d in &st.stats.disks {
+                let r = a.cut_top(76.0).inset(0.0, 4.0);
+                ui.card(r);
+                let mut q = r.inset(14.0, 11.0);
+                let name = if d.label.is_empty() { format!("{} {}:", tr("Disk"), d.letter) } else { format!("{} ({}:)", d.label, d.letter) };
+                let mut t = q.cut_top(20.0);
+                let right = match d.temp {
+                    Some(c_temp) if st.cfg.weather.units == smooth_core::config::Units::Fahrenheit => {
+                        format!("{}°F · {} {}", (c_temp as f32 * 9.0 / 5.0 + 32.0).round() as i32, percent(d.busy), tr("active"))
+                    }
+                    Some(c_temp) => format!("{}°C · {} {}", c_temp, percent(d.busy), tr("active")),
+                    None => format!("{} {}", percent(d.busy), tr("active")),
+                };
+                ui.right(&right, t.cut_right(155.0), 13.0, 400, c.dim);
+                ui.text(&name, t, 13.0, 600, c.text);
+                let rw = q.cut_top(18.0);
+                ui.text(&format!("{} {}  ·  {} {}", tr("Read"), speed(d.read), tr("Write"), speed(d.write)), rw, 12.5, 400, c.dim);
+                let b = rect(q.x, q.bottom() - 8.0, q.w, 6.0);
+                ui.p.fill(b, 3.0, c.track);
+                if d.busy >= 0.005 {
+                    ui.p.fill(rect(b.x, b.y, (b.w * d.busy).max(6.0), b.h), 3.0, load_color(&c, d.busy));
+                }
+                ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", d.letter)));
+            }
+            a.cut_top(6.0);
+            ui.button(a.cut_top(34.0), None, tr("Open Task Manager"), Kind::Normal, Act::Url("taskmgr.exe".into()));
         }
         Island::Ai => limits(ui, a),
         Island::Github => github(ui, a),

@@ -60,7 +60,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
-        Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
+        Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if !st.plans.is_empty() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
     };
     (W, h.min(ctx.h - 24.0))
 }
@@ -137,9 +137,52 @@ fn small(ui: &mut Ui, r: Rect, glyph: char, label: &str, on: Option<bool>, act: 
 
 pub fn mode_name(m: Mode) -> &'static str {
     match m {
-        Mode::Efficiency => tr("Efficiency"),
+        Mode::Efficiency => tr("Eco"),
         Mode::Balanced => tr("Balanced"),
-        Mode::Performance => tr("Performance"),
+        Mode::Performance => tr("Gaming"),
+    }
+}
+
+/// Which mode a Windows power plan corresponds to, dynamically matched by name or standard GUID.
+pub fn plan_mode(p: &smooth_platform::power::Plan) -> Option<Mode> {
+    const SAVER: u128 = 0xa1841308_3541_4fab_bc81_f71556f20b4a;
+    const BALANCED: u128 = 0x381b4222_f694_41f0_9685_ff5bb260df2e;
+    const HIGH: u128 = 0x8c5e7fda_e8bf_4a96_9a85_a6e23a8c635c;
+    const ULTIMATE: u128 = 0xe9a42b02_d5df_448d_aa00_03f14749eb61;
+    let n = p.name.to_lowercase();
+    if p.id == ULTIMATE || p.id == HIGH || n.contains("ultimate") || n.contains("high performance") || n.contains("gaming") || n.contains("turbo") || n.contains("performance") {
+        Some(Mode::Performance)
+    } else if p.id == SAVER || n.contains("power saver") || n.contains("eco") || n.contains("energy saver") || n.contains("quiet") {
+        Some(Mode::Efficiency)
+    } else if p.id == BALANCED || n.contains("balanced") {
+        Some(Mode::Balanced)
+    } else {
+        None
+    }
+}
+
+/// Best matching Windows power plan for `Eco`, `Balanced`, or `Gaming`.
+pub fn mode_plan(plans: &[smooth_platform::power::Plan], m: Mode) -> Option<u128> {
+    const ULTIMATE: u128 = 0xe9a42b02_d5df_448d_aa00_03f14749eb61;
+    match m {
+        Mode::Performance => {
+            // Prefer Ultimate Performance > highest-scoring Gaming/High Performance plan.
+            plans
+                .iter()
+                .filter(|p| plan_mode(p) == Some(Mode::Performance))
+                .max_by_key(|p| {
+                    let n = p.name.to_lowercase();
+                    if p.id == ULTIMATE || n.contains("ultimate") {
+                        3
+                    } else if n.contains("gaming") || n.contains("turbo") || n.contains("high performance") {
+                        2
+                    } else {
+                        1
+                    }
+                })
+                .map(|p| p.id)
+        }
+        _ => plans.iter().find(|p| plan_mode(p) == Some(m)).map(|p| p.id),
     }
 }
 
@@ -184,8 +227,10 @@ fn main(ui: &mut Ui, mut a: Rect) {
         Act::Mute,
         Some(Act::Open(What::Quick(Quick::Sound))),
     );
-    let plan = st.mode.map(mode_name).or(st.plans.iter().find(|p| p.active).map(|p| p.name.as_str())).unwrap_or("");
-    let saver = st.battery.is_some_and(|b| b.saver) || st.mode == Some(Mode::Efficiency);
+    let active_plan = st.plans.iter().find(|p| p.active);
+    let active_mode = active_plan.and_then(plan_mode);
+    let plan = active_mode.map(mode_name).or(active_plan.map(|p| p.name.as_str())).unwrap_or("");
+    let saver = st.battery.is_some_and(|b| b.saver) || active_mode == Some(Mode::Efficiency);
     wide(ui, row[1], if saver { g::LEAF } else { g::SPEED }, tr("Power"), plan, saver, Act::Open(What::Quick(Quick::Power)), Some(Act::Open(What::Quick(Quick::Power))));
     a.cut_top(12.0);
     if let Some(s) = brightness(st, ui.ctx) {
@@ -327,9 +372,10 @@ fn power(ui: &mut Ui, mut a: Rect) {
         };
         ui.text(&sub, rect(r.x, r.cy() + 2.0, r.w, 18.0), 12.5, 400, c.dim);
     }
-    if let Some(m) = st.mode {
+    if !st.plans.is_empty() {
+        let active = st.plans.iter().find(|p| p.active).and_then(plan_mode);
         ui.text(tr("Mode"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
-        let items: Vec<_> = [Mode::Efficiency, Mode::Balanced, Mode::Performance].into_iter().map(|x| (mode_name(x).to_string(), x == m, Act::Mode(x))).collect();
+        let items: Vec<_> = [Mode::Efficiency, Mode::Balanced, Mode::Performance].into_iter().map(|x| (mode_name(x).to_string(), active == Some(x), Act::Mode(x))).collect();
         ui.segments(a.cut_top(40.0), &items);
         a.cut_top(12.0);
     }

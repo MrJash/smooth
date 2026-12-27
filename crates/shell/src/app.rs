@@ -466,7 +466,7 @@ impl App {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
         };
-        let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
+        let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::DiskUsage | Island::Network);
         let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
@@ -1194,21 +1194,30 @@ impl App {
         self.look_around();
     }
 
-    /// Hide the taskbar, take the keys: whatever the settings say.
-    pub fn take_over(&mut self) {
+    /// Update which keyboard hooks are active. During fullscreen games, only the Windows key
+    /// stays active (if enabled) so pressing Start opens Smooth instead of Windows Start.
+    fn take_keys(&self) {
         let g = &self.st.cfg.general;
         let on = !self.run.trial;
         keys::WIN.store(on && g.win_key, Relaxed);
-        keys::ALT_TAB.store(on && g.alt_tab, Relaxed);
-        keys::VOLUME.store(on && g.media_keys, Relaxed);
+        keys::ALT_TAB.store(on && !self.game && g.alt_tab, Relaxed);
+        keys::VOLUME.store(on && !self.game && g.media_keys, Relaxed);
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
-        keys::CLIPS.store(on && clips, Relaxed);
-        if on && !self.game && (g.win_key || g.alt_tab || g.media_keys || clips) {
+        keys::CLIPS.store(on && !self.game && clips, Relaxed);
+        let want_keys = if self.game { g.win_key } else { g.win_key || g.alt_tab || g.media_keys || clips };
+        if on && want_keys {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
         }
+    }
+
+    /// Hide the taskbar, take the keys: whatever the settings say.
+    pub fn take_over(&mut self) {
+        let g = &self.st.cfg.general;
+        let on = !self.run.trial;
+        self.take_keys();
         if on && g.replace_taskbar {
             // Reserve our strip first so the work area never drops to zero while Explorer hides.
             self.reserve();
@@ -1343,7 +1352,9 @@ impl App {
             self.game = game;
             if game {
                 self.close(false);
-                keys::stop();
+                // Keep only the Windows key hook alive while a game is fullscreen so pressing Start
+                // opens Smooth Start on the first press instead of Windows Start.
+                self.take_keys();
             } else {
                 self.take_over();
             }
@@ -1523,7 +1534,11 @@ impl App {
         }
         self.dirty |= topic::VIEW;
         if what != What::Switcher && !self.run.hands_off {
-            if let Some(h) = self.screen(monitor).map(|s| s.input) {
+            if let Some(s) = self.screen(monitor) {
+                let h = s.input;
+                if self.game {
+                    s.vanish(false);
+                }
                 let front = wins::foreground();
                 if front != h {
                     if !self.screens.iter().any(|s| s.input == front) {
@@ -1583,7 +1598,7 @@ impl App {
                 self.st.screen_day = 0;
                 self.screen_time();
             }
-            What::Widget(Island::Memory | Island::Cpu | Island::Disk | Island::Network) => {
+            What::Widget(Island::Memory | Island::Cpu | Island::Disk | Island::DiskUsage | Island::Network) => {
                 self.st.top.clear();
                 self.later(Tick::Stats, 0);
             }

@@ -28,6 +28,26 @@ pub fn question(st: &State, id: &str) -> String {
     };
     tr("Uninstall {}?").replace("{}", &name)
 }
+/// Dynamic private/incognito launch action for known browsers, matching by executable name.
+fn private_window(st: &State, id: &str) -> Option<(String, &'static str, &'static str)> {
+    let exe = st
+        .app(id)
+        .map(|a| a.target.as_str())
+        .filter(|t| !t.is_empty())
+        .or_else(|| st.wins.iter().find(|w| w.aumid.eq_ignore_ascii_case(id) || w.exe.eq_ignore_ascii_case(id)).map(|w| w.exe.as_str()))
+        .filter(|t| !t.is_empty())?;
+    let stem = std::path::Path::new(exe).file_stem()?.to_string_lossy().to_lowercase();
+    let (label, flag) = match stem.as_str() {
+        "brave" => ("New private window", "--incognito"),
+        "chrome" | "chromium" | "vivaldi" | "thorium" | "helium" | "comet" => ("New incognito window", "--incognito"),
+        "msedge" => ("New InPrivate window", "--inprivate"),
+        "opera" => ("New private window", "--private"),
+        "firefox" | "librewolf" | "waterfox" | "floorp" | "zen" => ("New private window", "-private-window"),
+        _ => return None,
+    };
+    Some((exe.to_string(), label, flag))
+}
+
 fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false, more: None });
     let sub = |glyph, label: &str, act, more_label: &'static str, more| Some(Item { glyph, label: label.into(), act, bad: false, more: Some((more_label, more)) });
@@ -45,6 +65,9 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 v.push(i(g::WINDOW, tr("Open"), Act::Launch(id.clone())));
             }
             if !game {
+                if let Some((exe, label, flag)) = private_window(st, id) {
+                    v.push(i(g::HIDE, tr(label), Act::RunArgs(exe, flag.into())));
+                }
                 v.push(i(g::SHIELD, tr("Run as administrator"), Act::Admin(id.clone())));
             }
             v.extend(search::place(st, id).map(|(glyph, label, act)| i(glyph, label, act)));
@@ -69,6 +92,11 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::StartApp(id) => {
             let [run, pins, gone] = search::with_app(st, id);
             let mut v = vec![i(g::WINDOW, tr("Open"), Act::Launch(id.clone()))];
+            if !id.starts_with("steam:") {
+                if let Some((exe, label, flag)) = private_window(st, id) {
+                    v.push(i(g::HIDE, tr(label), Act::RunArgs(exe, flag.into())));
+                }
+            }
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(None);
             v.extend(pins.into_iter().map(|(glyph, label, act)| {
@@ -119,9 +147,10 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]
         }
         Menu::Status => vec![
-            i(g::VOLUME[3], tr("Sound"), Act::Open(What::Quick(Quick::Sound))),
             i(g::WIFI[4], "Wi-Fi", Act::Open(What::Quick(Quick::Wifi))),
             i(g::BLUETOOTH, "Bluetooth", Act::Open(What::Quick(Quick::Bluetooth))),
+            i(g::VOLUME[3], tr("Sound"), Act::Open(What::Quick(Quick::Sound))),
+            i(g::SPEED, tr("Power"), Act::Open(What::Quick(Quick::Power))),
             None,
             i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
             i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
@@ -142,6 +171,24 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             ]);
             v
         }
+        Menu::Start => vec![
+            i(g::APPS, tr("Installed apps"), Act::Url("ms-settings:appsfeatures".into())),
+            i(g::BOLT, tr("Power Options"), Act::Url("ms-settings:powersleep".into())),
+            i(g::INFO, tr("Event Viewer"), Act::Url("eventvwr.msc".into())),
+            i(g::SCREEN, tr("System"), Act::Url("ms-settings:about".into())),
+            i(g::CPU, tr("Device Manager"), Act::Url("devmgmt.msc".into())),
+            i(g::DISK, tr("Disk Management"), Act::Url("diskmgmt.msc".into())),
+            i(g::SETTINGS, tr("Computer Management"), Act::Url("compmgmt.msc".into())),
+            i(g::CODE, tr("Terminal"), Act::Url("wt.exe".into())),
+            i(g::SHIELD, tr("Terminal (Admin)"), Act::RunAdmin("wt.exe".into())),
+            None,
+            i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
+            i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep)),
+            i(g::SIGN_OUT, tr("Sign out"), Act::Session(Session::SignOut)),
+            None,
+            i(g::RESTART, tr("Restart"), Act::Session(Session::Restart)),
+            i(g::POWER, tr("Shut down"), Act::Session(Session::ShutDown)),
+        ],
         Menu::Power => vec![
             i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
             i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep)),
@@ -149,6 +196,10 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             None,
             i(g::RESTART, tr("Restart"), Act::Session(Session::Restart)),
             i(g::POWER, tr("Shut down"), Act::Session(Session::ShutDown)),
+        ],
+        Menu::DiskUsage => vec![
+            i(if st.cfg.bar.disk_usage_compact { g::CHECK } else { g::DISK }, tr("Compact"), Act::Set(std::rc::Rc::new(|c| c.bar.disk_usage_compact = true))),
+            i(if !st.cfg.bar.disk_usage_compact { g::CHECK } else { g::DISK }, tr("Expand"), Act::Set(std::rc::Rc::new(|c| c.bar.disk_usage_compact = false))),
         ],
         Menu::Tray(pid, key) => {
             let (glyph, label) = if st.cfg.bar.tray_pins.contains(key) { (g::UNPIN, tr("Unpin from the bar")) } else { (g::PIN, tr("Pin to the bar")) };
