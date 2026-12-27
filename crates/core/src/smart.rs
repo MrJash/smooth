@@ -79,7 +79,7 @@ pub fn eval(query: &str, today: Date, _now_local: i64, now_utc: i64, tz_offset_m
     }
     // Fall through to pure math engine (with degree trig preprocessing; rejects bare numbers).
     let math_q = preprocess_trig_deg(&low);
-    let x = calc::eval(&math_q)?;
+    let x = calc::eval(&math_q, false)?;
     let s = calc::show(x);
     Some(Answer { value: s.clone(), copy: s.replace(' ', ""), detail: q, kind: Kind::Math, more: vec![] })
 }
